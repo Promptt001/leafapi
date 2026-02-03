@@ -1,0 +1,9 @@
+name: leafapi
+main: dev.leafapi.LeafApiPlugin
+version: ${version}
+api-version: 1.20
+
+permissions:
+  leafhook.trigger:
+    description: Allows triggering configured leafhook payload commands.
+    default: op

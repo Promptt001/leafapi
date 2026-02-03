@@ -1,0 +1,91 @@
+############################################
+# leafapi — leafhook trigger bridge
+#
+# leafapi listens for client-sent "token" payloads delivered over the Minecraft
+# plugin messaging system, then maps those tokens to configured server actions.
+#
+# Transport:
+# - Channel: a namespaced identifier (default: leafhook:main)
+# - Body: VarInt protocol version + UTF-8 string token
+#
+# Token semantics (optional argument parsing):
+# - If parse-args=true, tokens are split on arg-delimiter:
+#     <key><delim><arg1><delim><arg2>...
+#   key is used for trigger matching; args populate %argN% placeholders.
+############################################
+
+# Must match the leafhook addon's configured channel.
+channel: "leafhook:main"
+
+# Permission guard for triggers.
+require-permission: true
+permission-node: "leafhook.trigger"
+
+# Token matching behavior.
+case-sensitive: false
+
+# Payload format compatibility.
+# leafhook currently sends protocol version 2.
+accept-legacy-v1: false
+
+# Debug logging.
+# When enabled, leafapi logs every decoded token with timestamp and player identity.
+log-incoming-tokens: true
+
+# Optional argument parsing.
+parse-args: true
+arg-delimiter: "_"
+
+# Abuse guards.
+max-token-length: 256
+max-args: 10
+
+# Default command execution context.
+default-run-as: "console"   # console | player
+
+# Optional fallback commands.
+default-commands:
+  - 'tellraw %player% {"text":"unrecognized token","color":"red"}'
+default-only-when-unmatched: true
+
+# Trigger matching strategy when multiple triggers share the same token.
+match-mode: "first"         # first | all
+
+# Trigger table.
+#
+# Each trigger maps a token (key) to one or more server commands.
+#
+# Placeholders available inside commands:
+#   %player%   Triggering player name
+#   %raw%      Raw token string as received
+#   %key%      Parsed key (first segment if parse-args=true)
+#   %args%     All args joined by spaces
+#   %argc%     Number of args
+#   %arg1%..%argN%  Individual args (up to max-args)
+#
+# Command dispatch:
+# - Leading "/" is optional (it is stripped).
+# - run-as may be overridden per-trigger: console|player
+# - grant-permissions is applied only when run-as=player and is removed immediately after execution.
+
+
+triggers:
+  # Example: token "ender" -> run /ec as the *player* (Essentials / EnderChest).
+  # Client sends: ender
+  - id: "example-ec"
+    token: "ender"
+    run-as: "player"
+    commands:
+      - "/ec"
+    # Optional: if players don't have permission for /ec, you can temporarily grant it:
+    grant-permissions:
+      - "essentials.enderchest"
+
+  # Example: token "teleport_arg1_arg2_arg3" -> /tp %player% %arg1% %arg2% %arg3%
+  # Client sends (example): teleport_100_64_-20
+#  - id: "example-teleport-xyz"
+#    token: "teleport"
+#    run-as: "console"
+#    commands:
+#      - "/tp %player% %arg1% %arg2% %arg3%"
+
