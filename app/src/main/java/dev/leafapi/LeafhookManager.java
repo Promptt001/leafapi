@@ -79,7 +79,12 @@ public class LeafhookManager {
         plugin.reloadConfig();
         FileConfiguration cfg = plugin.getConfig();
 
-        this.channel = cfg.getString("channel", "leafhook:main");
+        String cfgChannel = cfg.getString("channel", "leafhook:main");
+        String normalizedChannel = normalizeChannel(cfgChannel);
+        if (!Objects.equals(cfgChannel, normalizedChannel)) {
+            plugin.getLogger().warning("[leafapi] Invalid channel '" + cfgChannel + "' - using '" + normalizedChannel + "' instead.");
+        }
+        this.channel = normalizedChannel;
         this.requirePermission = cfg.getBoolean("require-permission", true);
         this.permissionNode = cfg.getString("permission-node", "leafhook.trigger");
         this.caseSensitive = cfg.getBoolean("case-sensitive", true);
@@ -261,6 +266,9 @@ public class LeafhookManager {
                     line = line.replace("%arg" + (i + 1) + "%", "");
                 }
 
+                // Final safety pass: avoid accidental multi-line command dispatch.
+                line = sanitize(line);
+
                 // Dispatch as console or player.
                 if (runAs == RunAs.PLAYER) {
                     Bukkit.dispatchCommand(player, line);
@@ -293,6 +301,20 @@ public class LeafhookManager {
         if (s == null) return "";
         // Replace CR/LF with spaces; strip leading/trailing whitespace.
         return s.replace('\r', ' ').replace('\n', ' ').trim();
+    }
+
+    /**
+     * Best-effort validation for Minecraft namespaced channel identifiers.
+     * Bukkit routes messages by the string channel name; we just ensure it isn't blank or malformed.
+     */
+    private static String normalizeChannel(String raw) {
+        if (raw == null) return "leafhook:main";
+        String c = raw.trim();
+        if (c.isEmpty()) return "leafhook:main";
+        if (c.indexOf(' ') >= 0) return "leafhook:main";
+        int colon = c.indexOf(':');
+        if (colon <= 0 || colon == c.length() - 1) return "leafhook:main";
+        return c;
     }
 
     private static final class ParsedToken {

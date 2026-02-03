@@ -30,7 +30,8 @@ accept-legacy-v1: false
 
 # Debug logging.
 # When enabled, leafapi logs every decoded token with timestamp and player identity.
-log-incoming-tokens: true
+# Keep this disabled in production unless you are actively troubleshooting.
+log-incoming-tokens: false
 
 # Optional argument parsing.
 parse-args: true

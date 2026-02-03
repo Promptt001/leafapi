@@ -1,210 +1,137 @@
 # leafapi (Paper plugin)
 
-leafapi is a Paper plugin that bridges **client-side trigger tokens** (sent by the leafhook Meteor addon) into **server-side actions** (Bukkit command dispatch) via Minecraft's **plugin messaging** channel system.
+leafapi is a **Paper** plugin that listens for client-sent **trigger tokens** (sent by the leafhook Meteor addon) over Minecraft **plugin messaging**, then maps those tokens to **server-side actions** (Bukkit command dispatch).
 
-This repository contains two parts:
+> ⚠️ **Security note:** leafapi can dispatch arbitrary commands. Keep the permission gate enabled and treat your trigger table like server automation code.
 
-- **leafhook** (client) — emits tokens over a namespaced plugin message channel.
-- **leafapi** (server) — receives tokens, matches them against configured triggers, and dispatches the corresponding commands.
+## How to use
 
----
+### 1) Install
 
-## Transport protocol
+1. Copy `leafapi-<version>.jar` into your server's `plugins/` folder.
+2. Start the server once to generate `plugins/leafapi/config.yml`.
+3. Edit `plugins/leafapi/config.yml` to define your triggers.
+4. Restart the server.
 
-### Channel
+### 2) Configure triggers
 
-- A **namespaced identifier** (e.g. `leafhook:main`).
-- Must match on both client and server.
-- Config key: `channel`
+A trigger is a mapping from a token (or token key) to one or more commands.
 
-### Message body
+Minimal example:
 
-leafapi expects a compact binary payload:
+```yml
+# plugins/leafapi/config.yml
+
+# Must match the client addon setting.
+channel: "leafhook:main"
+
+# Recommended: keep enabled.
+require-permission: true
+permission-node: "leafhook.trigger"
+
+# Token parsing
+parse-args: true
+arg-delimiter: "_"
+max-token-length: 256
+max-args: 10
+
+# Optional: run these commands when no trigger matches.
+# If you want them to run only when nothing matched, set default-only-when-unmatched: true.
+default-only-when-unmatched: true
+default-commands:
+  - 'tellraw %player% {"text":"Unknown token.","color":"red"}'
+
+# Trigger table
+triggers:
+  - id: "enderchest"
+    token: "ender"
+    run-as: "player"
+    commands:
+      - "/ec"
+    grant-permissions:
+      - "essentials.enderchest"
+
+  - id: "tp-xyz"
+    token: "teleport"
+    run-as: "console"
+    commands:
+      - "/tp %player% %arg1% %arg2% %arg3%"
+```
+
+If `parse-args: true`, the server splits the incoming token by `arg-delimiter`:
+
+- `key` = first segment (used for matching `token:`)
+- `args[]` = remaining segments (available via placeholders)
+
+Example token: `teleport_0_100_0` → `key = teleport`, `args = [0, 100, 0]`.
+
+### 3) Test end-to-end
+
+1. Join the server with a Fabric + Meteor client that has the leafhook addon installed.
+2. Make sure your player has the configured permission node (default: `leafhook.trigger`).
+3. Run one of:
+   - ClickGUI → `leafhook` module → set `token` → press `send`
+   - Chat: `.leafhook ender`
+4. If nothing happens, temporarily enable `log-incoming-tokens: true` in config and restart.
+
+### 4) Recommended production settings
+
+- Keep `require-permission: true`.
+- Prefer `run-as: console` for commands that require server/operator permissions.
+- Avoid granting powerful permissions via `grant-permissions` unless you fully trust the token sender.
+- Leave `log-incoming-tokens: false` unless you're actively troubleshooting.
+
+## Technical breakdown
+
+### Transport
+
+- **Channel**: a namespaced identifier (default: `leafhook:main`)
+- **Direction**: client → server plugin message
+
+leafapi validates the channel string and falls back to `leafhook:main` if misconfigured.
+
+### Payload format
+
+leafapi expects a payload of:
 
 1. `VarInt protocolVersion`
-2. `String token`  
-   - encoded as: `VarInt byteLength` + UTF-8 bytes  
-   - maximum accepted by default: `max-token-length` (config) for the decoded string
+2. `String token` (UTF-8; VarInt byte-length + bytes)
 
-leafhook currently sends `protocolVersion = 2`.
+The leafhook addon sends **protocol version 2**. leafapi can optionally accept a legacy **v1** via `accept-legacy-v1`.
 
-### Decoder behavior
+### Trigger execution
 
-- `protocolVersion = 2` is accepted.
-- `protocolVersion = 1` is rejected by default unless `accept-legacy-v1: true` is set.
-- Malformed payloads are ignored (defensive behavior on the main server thread).
+- `match-mode: first` runs the first matching trigger; `match-mode: all` runs every matching trigger.
+- `run-as: console|player` controls whether commands dispatch as the console sender or the player.
+- `default-commands` can run always or only when no trigger matched (`default-only-when-unmatched`).
 
----
+### Placeholders
 
-## Debug logging
+Placeholders are expanded per command:
 
-For validation during setup, leafapi can log **every decoded token** that arrives over the plugin messaging channel.
+- `%player%` → player name
+- `%raw%` → full raw token string
+- `%key%` → parsed key (first segment)
+- `%args%` → parsed args joined with spaces
+- `%argc%` → argument count
+- `%arg1%`..`%argN%` → individual args (missing args expand to empty)
 
-- Config key: `log-incoming-tokens: true`
-- Log fields: timestamp (ISO-8601 + epoch ms), player name + UUID, protocol version, token string (newlines escaped)
+Incoming tokens/args are sanitized (CR/LF removed) before replacement.
 
-This logging happens **before** permission checks and trigger matching so you can confirm that the server is receiving messages even if no triggers fire.
+### Temporary permission grants
 
----
+A trigger may specify `grant-permissions:`. leafapi attaches a temporary `PermissionAttachment` to the player while executing that trigger's commands, then removes it.
 
-## Token semantics
+### Abuse guards
 
-leafapi treats the received `token` string as either:
+- `max-token-length` rejects overly long tokens.
+- `max-args` caps placeholder expansion work.
 
-- **A single match key**, or
-- **A key + arguments**, if `parse-args: true`
-
-When `parse-args: true`, the token is split by `arg-delimiter`:
-
-- `key` = first segment
-- `args[]` = remaining segments (up to `max-args`)
-
-Matching uses `key` (not the raw token), with optional case folding controlled by `case-sensitive`.
-
----
-
-## Trigger execution model
-
-### Trigger matching
-
-- `triggers` is an ordered list.
-- When a trigger's `token` matches the parsed `key`, its command list is executed.
-- If multiple triggers match, behavior is controlled by `match-mode`:
-  - `first`: stop after the first match
-  - `all`: run every matching trigger
-
-### Fallback commands
-
-- `default-commands` can be configured as a fallback action set.
-- If `default-only-when-unmatched: true`, defaults run only when no trigger matched.
-- The default config uses `/tellraw` to notify the player in red when a token is unrecognized.
-
-### Command dispatch context
-
-Each trigger executes its `commands` either as:
-
-- `console` (default): `Bukkit.getConsoleSender()`
-- `player`: the triggering player object
-
-The dispatch context can be overridden per-trigger with `run-as`.
-
-### Placeholder expansion
-
-Before dispatch, leafapi expands placeholders inside each command:
-
-- `%player%` — triggering player name
-- `%raw%` — raw token string as received
-- `%key%` — parsed key
-- `%args%` — args joined with spaces
-- `%argc%` — number of parsed args
-- `%arg1%..%argN%` — positional args (missing args expand to empty string)
-
-Leading `/` is optional; it is stripped.
-
-### Temporary permission grants (player dispatch only)
-
-If a trigger runs as `player`, you may set:
-
-- `grant-permissions: [ "node.a", "node.b", ... ]`
-
-leafapi will attach these permissions to the triggering player **only for the duration of this trigger's command dispatch**, then remove them.
-
-This is intended for player-context commands that require a permission node but must execute with the player's identity.
-
----
-
-## Security model
-
-leafapi can dispatch arbitrary commands. Treat this as a privileged automation bridge.
-
-By default, a player must have:
-
-- `leafhook.trigger`
-
-This check is controlled by:
-
-- `require-permission`
-- `permission-node`
-
-If you disable the permission gate, any player capable of sending plugin messages on the configured channel can attempt to trigger actions.
-
----
-
-## Installation
-
-### Requirements
-
-- Paper (or a compatible fork)
-- A Java runtime compatible with your Paper build
-- A leafhook-capable client (Meteor Client + leafhook addon)
-
-### Install steps
-
-1. Build the jar (or use your own CI artifact).
-2. Copy the jar into `plugins/`.
-3. Start the server once to generate `plugins/leafapi/config.yml`.
-4. Configure `plugins/leafapi/config.yml`.
-5. Restart the server.
-
----
-
-## Building
-
-From the repository root:
+### Building
 
 ```bash
 cd leafapi
 ./gradlew :app:build
 ```
 
-Output:
-
-- `leafapi/app/build/libs/leafapi-<version>.jar`
-
----
-
-## Configuration reference
-
-`plugins/leafapi/config.yml`:
-
-- `channel` (string) — plugin message channel identifier.
-- `require-permission` (bool)
-- `permission-node` (string)
-- `case-sensitive` (bool)
-- `accept-legacy-v1` (bool)
-- `log-incoming-tokens` (bool)
-- `parse-args` (bool)
-- `arg-delimiter` (string)
-- `max-token-length` (int)
-- `max-args` (int)
-- `default-run-as` (`console|player`)
-- `default-commands` (list of strings)
-- `default-only-when-unmatched` (bool)
-- `match-mode` (`first|all`)
-- `triggers` (list)
-
-Trigger object shape:
-
-- `id` (string, optional)
-- `token` (string)
-- `run-as` (`console|player`, optional)
-- `grant-permissions` (list of strings, optional; only applied when `run-as: player`)
-- `commands` (list of strings)
-
----
-
-## Troubleshooting
-
-- **No actions run**
-  - Verify the client and server `channel` values match exactly.
-  - Verify the player has the configured permission node (default: `leafhook.trigger`).
-  - Verify `triggers` is non-empty or `default-commands` is configured.
-  - Enable `log-incoming-tokens: true` to confirm the server is receiving tokens and see which player sent them.
-
-- **Trigger matches but command behavior is wrong**
-  - Confirm whether the trigger runs as `console` or `player`.
-  - If using placeholders, confirm your delimiter and argument count.
-
-- **Intermittent behavior**
-  - Confirm `max-token-length` and `max-args` are large enough for your token scheme.
-  - Confirm `case-sensitive` matches how your client emits tokens.
+The plugin jar is produced under `leafapi/app/build/libs/`.
