@@ -71,6 +71,10 @@ public class LeafhookManager {
         return channel;
     }
 
+    public int getTriggerCount() {
+        return triggers == null ? 0 : triggers.size();
+    }
+
     public boolean acceptLegacyV1() {
         return acceptLegacyV1;
     }

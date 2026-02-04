@@ -3,7 +3,17 @@ main: dev.leafapi.LeafApiPlugin
 version: ${version}
 api-version: 1.21
 
+commands:
+  leafapi:
+    description: leafapi admin command.
+    usage: /leafapi reload
+    permission: leafapi.admin
+    permission-message: You don't have permission to use this command.
+
 permissions:
+  leafapi.admin:
+    description: Allows reloading leafapi config and managing the plugin.
+    default: op
   leafhook.trigger:
     description: Allows triggering configured leafhook payload commands.
     default: op
